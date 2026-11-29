@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NusantaraShip AR/VR & GenAI Lab - Struktur Kapal Pinisi</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        :root {
+            --primary: #0f4c81;
+            --accent: #e67e22;
+            --bg-dark: #0b192c;
+            --panel-bg: rgba(15, 32, 56, 0.92);
+            --text-light: #f4f7f6;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--bg-dark); color: var(--text-light); overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+        
+        /* Header */
+        header {
+            background: linear-gradient(90deg, #091d36, #0f4c81);
+            padding: 12px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--accent);
+            z-index: 10;
+        }
+        header h1 { font-size: 1.2rem; display: flex; align-items: center; gap: 10px; }
+        .badge { background: var(--accent); color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; }
+        .mode-buttons { display: flex; gap: 8px; }
+        button {
+            background: #1b3b6f; color: white; border: 1px solid #3a6ea5;
+            padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600;
+            transition: all 0.2s; font-size: 0.85rem;
+        }
+        button:hover { background: var(--accent); border-color: var(--accent); }
+        button.active { background: var(--accent); border-color: #fff; }
+
+        /* Main Layout */
+        .main-container { display: flex; flex: 1; position: relative; overflow: hidden; }
+        #canvas-container { flex: 1; position: relative; }
+        video#ar-video {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            object-fit: cover; z-index: 0; display: none;
+        }
+        canvas { position: relative; z-index: 1; display: block; }
+
+        /* Side Panel */
+        .sidebar {
+            width: 390px; background: var(--panel-bg); border-left: 1px solid #2c4c70;
+            padding: 18px; overflow-y: auto; z-index: 5; display: flex; flex-direction: column; gap: 15px;
+        }
+        .card {
+            background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 8px; padding: 14px;
+        }
+        .card h3 { color: #f39c12; font-size: 1rem; margin-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 5px; }
+        .part-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+        .part-btn { text-align: left; font-size: 0.8rem; padding: 7px 10px; background: #132c4e; }
+        .part-btn.selected { background: #e67e22; color: #fff; }
+
+        /* Controls */
+        .slider-group { margin-top: 8px; }
+        .slider-group label { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+        input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+        /* GenAI Section */
+        .ai-box { background: rgba(14, 65, 102, 0.5); border: 1px solid #3498db; }
+        .ai-output {
+            background: #081220; padding: 10px; border-radius: 6px; font-size: 0.85rem;
+            line-height: 1.45; margin-top: 8px; border-left: 3px solid #2ecc71;
+        }
+        .quiz-options { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+        .quiz-opt { background: #1c3d6e; text-align: left; font-size: 0.82rem; padding: 8px; }
+        .feedback { margin-top: 8px; font-size: 0.83rem; font-weight: bold; padding: 8px; border-radius: 5px; display: none; }
+        .feedback.correct { background: rgba(46, 204, 113, 0.2); color: #2ecc71; border: 1px solid #2ecc71; }
+        .feedback.wrong { background: rgba(231, 76, 60, 0.2); color: #ff7675; border: 1px solid #e74c3c; }
+
+        /* Floating HUD */
+        .hud-info {
+            position: absolute; bottom: 15px; left: 15px; background: rgba(11, 25, 44, 0.85);
+            padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; z-index: 4;
+            border: 1px solid #3a6ea5; max-width: 340px;
+        }
+        .progress-bar {
+            height: 6px; background: #1e3a5f; border-radius: 3px; margin-top: 6px; overflow: hidden;
+        }
+        .progress-fill { height: 100%; background: #2ecc71; width: 20%; transition: width 0.3s; }
+
+        @media (max-width: 850px) {
+            .main-container { flex-direction: column; }
+            .sidebar { width: 100%; height: 48%; border-left: none; border-top: 2px solid var(--accent); }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>⛵ NusantaraShip Lab <span class="badge">AR + VR + GenAI</span></h1>
+    <div class="mode-buttons">
+        <button id="btn-vr" class="active" onclick="setMode('VR')">🌐 Mode VR 3D Laut</button>
+        <button id="btn-ar" onclick="setMode('AR')">📱 Mode AR Kamera</button>
+        <button id="btn-xray" onclick="toggleXray()">🔍 X-Ray Lunas</button>
+    </div>
+</header>
+
+<div class="main-container">
+    <div id="canvas-container">
+        <video id="ar-video" autoplay playsinline></video>
+        <div class="hud-info">
+            <strong>Navigasi 3D/VR:</strong> Klik & geser untuk memutar kapal | Scroll untuk Zoom.<br>
+            <strong>Progres Belajar Mandiri (15-20 Menit):</strong> <span id="progress-text">1/5 Tahap</span>
+            <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        </div>
+    </div>
+
+    <div class="sidebar">
+        <!-- Titik Interaksi 1: Struktur Kapal & Kearifan Lokal -->
+        <div class="card">
+            <h3>1. Eksplorasi Struktur Kapal Pinisi</h3>
+            <p style="font-size: 0.8rem; color: #cbd5e1;">Klik bagian kapal untuk memfokuskan kamera 3D & mempelajari fungsi hidrodinamikanya:</p>
+            <div class="part-grid">
+                <button class="part-btn selected" onclick="selectPart('hull', this)">🚢 Lambung (Hull)</button>
+                <button class="part-btn" onclick="selectPart('bow', this)">📐 Haluan (Bow)</button>
+                <button class="part-btn" onclick="selectPart('keel', this)">⚓ Lunas (Keel)</button>
+                <button class="part-btn" onclick="selectPart('rudder', this)">🧭 Kemudi (Rudder)</button>
+                <button class="part-btn" onclick="selectPart('deck', this)">🪵 Geladak (Deck)</button>
+                <button class="part-btn" onclick="selectPart('mast', this)">⛵ Tiang Layar (Mast)</button>
+            </div>
+            <div id="part-detail" class="ai-output" style="margin-top: 10px; border-left-color: #f39c12;">
+                <strong>Lambung Kapal (Hull):</strong> Badan utama kapal Pinisi yang membentuk ruang kedap air dan menghasilkan gaya apung (<em>buoyancy</em>). Bentuk lambung <em>V-bottom</em> khas Sulawesi dirancang membelah gelombang laut dalam secara stabil.
+            </div>
+        </div>
+
+        <!-- Titik Interaksi 2: Manipulasi Parameter Simulasi -->
+        <div class="card">
+            <h3>2. Simulasi Dinamika Gelombang & Sudut Kemudi</h3>
+            <div class="slider-group">
+                <label><span>Tinggi Gelombang (Sea State):</span> <span id="wave-val">Sedang (1.5 m)</span></label>
+                <input type="range" id="wave-slider" min="0" max="3" step="0.1" value="1.2" oninput="updateSim()">
+            </div>
+            <div class="slider-group">
+                <label><span>Sudut Daun Kemudi (Rudder Angle):</span> <span id="rudder-val">0°</span></label>
+                <input type="range" id="rudder-slider" min="-35" max="35" step="1" value="0" oninput="updateSim()">
+            </div>
+        </div>
+
+        <!-- Titik Interaksi 3: GenAI Scenario & Assessment Generator -->
+        <div class="card ai-box">
+            <h3>3. GenAI Maritime Scenario Generator</h3>
+            <p style="font-size: 0.78rem; color: #bde0fe;">AI menghasilkan variasi skenario rekayasa & tantangan analisis visual secara otomatis:</p>
+            <button style="width: 100%; margin-top: 8px; background: #2980b9;" onclick="generateAIScenario()">✨ Generate Skenario Latihan Baru (GenAI)</button>
+            
+            <div id="ai-scenario-box" class="ai-output">
+                <strong id="sc-title">Skenario #1: Pelayaran Selat Makassar (Gelombang Samping)</strong>
+                <p id="sc-desc" style="margin-top:4px;">Kapal Pinisi bermuatan logistik melintasi arus silang dengan tinggi gelombang 2.5 meter. Terjadi gejala <em>rolling</em> (oleng) berlebih. Bagian struktur kapal manakah yang berperan utama menahan gaya oleng dan menjaga titik metasentrum tetap stabil?</p>
+                <div class="quiz-options" id="sc-options">
+                    <button class="quiz-opt" onclick="checkAnswer(0)">A. Lunas (Keel) dan bentuk Lambung bawah air</button>
+                    <button class="quiz-opt" onclick="checkAnswer(1)">B. Ujung Tiang Layar Utama (Main Mast)</button>
+                    <button class="quiz-opt" onclick="checkAnswer(2)">C. Pagar Geladak (Railing Deck)</button>
+                </div>
+                <div id="ai-feedback" class="feedback"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- INISIALISASI SCENE 3D (THREE.JS) ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b192c);
+    scene.fog = new THREE.FogExp2(0x0b192c, 0.035);
+
+    const camera = new THREE.PerspectiveCamera(50, container.clientWidth / container.clientHeight, 0.1, 1000);
+    camera.position.set(8, 5, 9);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    // Pencahayaan
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xfff5e4, 1.2);
+    dirLight.position.set(10, 15, 10);
+    scene.add(dirLight);
+
+    // Lautan (VR Water Plane)
+    const waterGeo = new THREE.PlaneGeometry(60, 60, 32, 32);
+    const waterMat = new THREE.MeshPhongMaterial({
+        color: 0x006994, transparent: true, opacity: 0.78, wireframe: false, flatShading: true
+    });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.rotation.x = -Math.PI / 2;
+    scene.add(water);
+
+    // --- MEMBANGUN MODEL 3D KAPAL PINISI NUSANTARA ---
+    const shipGroup = new THREE.Group();
+    scene.add(shipGroup);
+
+    const parts = {};
+    const materials = {
+        hull: new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.6 }),
+        bow: new THREE.MeshStandardMaterial({ color: 0xa0522d, roughness: 0.5 }),
+        keel: new THREE.MeshStandardMaterial({ color: 0xd35400, roughness: 0.4 }),
+        rudder: new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.4 }),
+        deck: new THREE.MeshStandardMaterial({ color: 0xdeb887, roughness: 0.7 }),
+        mast: new THREE.MeshStandardMaterial({ color: 0xf5deb3, roughness: 0.6 }),
+        sail: new THREE.MeshStandardMaterial({ color: 0xfdfefe, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    };
+
+    // 1. Lambung (Hull)
+    const hullGeo = new THREE.BoxGeometry(2.2, 1.1, 5.2);
+    parts.hull = new THREE.Mesh(hullGeo, materials.hull);
+    parts.hull.position.y = 0.2;
+    shipGroup.add(parts.hull);
+
+    // 2. Haluan Runcing (Bow - Khas Pinisi)
+    const bowGeo = new THREE.ConeGeometry(1.55, 2.2, 4);
+    parts.bow = new THREE.Mesh(bowGeo, materials.bow);
+    parts.bow.rotation.x = Math.PI / 2;
+    parts.bow.rotation.y = Math.PI / 4;
+    parts.bow.position.set(0, 0.25, 3.6);
+    shipGroup.add(parts.bow);
+
+    // Anjungan Haluan (Bowsprit)
+    const spritGeo = new THREE.CylinderGeometry(0.06, 0.1, 2.4);
+    const sprit = new THREE.Mesh(spritGeo, materials.mast);
+    sprit.rotation.x = Math.PI / 2.4;
+    sprit.position.set(0, 0.9, 4.4);
+    shipGroup.add(sprit);
+
+    // 3. Lunas Kapal (Keel - Di bawah lambung)
+    const keelGeo = new THREE.BoxGeometry(0.25, 0.7, 5.6);
+    parts.keel = new THREE.Mesh(keelGeo, materials.keel);
+    parts.keel.position.set(0, -0.65, 0.2);
+    shipGroup.add(parts.keel);
+
+    // 4. Kemudi (Rudder - Di buritan)
+    const rudderGeo = new THREE.BoxGeometry(0.15, 1.1, 0.8);
+    parts.rudder = new THREE.Mesh(rudderGeo, materials.rudder);
+    parts.rudder.position.set(0, -0.35, -2.9);
+    shipGroup.add(parts.rudder);
+
+    // 5. Geladak & Kabin (Deck)
+    const deckGeo = new THREE.BoxGeometry(2.3, 0.15, 5.3);
+    parts.deck = new THREE.Mesh(deckGeo, materials.deck);
+    parts.deck.position.set(0, 0.8, 0);
+    shipGroup.add(parts.deck);
+
+    const cabinGeo = new THREE.BoxGeometry(1.4, 0.7, 1.8);
+    const cabin = new THREE.Mesh(cabinGeo, materials.deck);
+    cabin.position.set(0, 1.2, -1.2);
+    shipGroup.add(cabin);
+
+    // 6. Dua Tiang Layar Pinisi (Mast & Sails)
+    const mastGroup = new THREE.Group();
+    const mainMast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 4.5), materials.mast);
+    mainMast.position.set(0, 3.0, 1.0);
+    const mizzenMast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6), materials.mast);
+    mizzenMast.position.set(0, 2.5, -1.5);
+
+    const sail1 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 3.2), materials.sail);
+    sail1.scale.set(1, 1, 22);
+    sail1.position.set(0, 3.1, 0.0);
+    
+    const sail2 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 2.4), materials.sail);
+    sail2.scale.set(1, 1, 16);
+    sail2.position.set(0, 2.6, -2.2);
+
+    mastGroup.add(mainMast, mizzenMast, sail1, sail2);
+    parts.mast = mastGroup;
+    shipGroup.add(parts.mast);
+
+    // --- LOGIKA INTERAKSI & EDUKASI ---
+    const partDescriptions = {
+        hull: "<strong>Lambung Kapal (Hull):</strong> Badan utama kapal Pinisi yang membentuk ruang kedap air dan menghasilkan gaya apung (<em>buoyancy</em>). Bentuk lambung <em>V-bottom</em> khas Sulawesi dirancang membelah gelombang laut dalam secara stabil.",
+        bow: "<strong>Haluan (Bow & Bowsprit):</strong> Bagian paling depan kapal yang meruncing untuk memecah hambatan gelombang air (<em>wave-making resistance</em>) serta menopang layar haluan (jib).",
+        keel: "<strong>Lunas Kapal (Keel):</strong> Tulang punggung struktural di bagian terbawah kapal yang berfungsi menjaga kekuatan memanjang kapal, merendahkan titik berat (<em>Center of Gravity</em>), dan mencegah pergeseran menyamping (<em>leeway</em>).",
+        rudder: "<strong>Kemudi (Rudder):</strong> Bilah kendali di buritan (belakang) kapal yang membelokkan aliran fluida hidrodinamis untuk menghasilkan momen putar (<em>yawing</em>) saat kapal berbelok.",
+        deck: "<strong>Geladak (Deck):</strong> Lantai kerja utama kapal yang menutup bagian atas lambung agar air laut tidak masuk ke palka serta menjadi tempat penempatan muatan dan ruang navigasi.",
+        mast: "<strong>Tiang & Layar (Mast & Rigging):</strong> Sistem propulsi angin tradisional Pinisi (terdiri dari 2 tiang utama dan 7 helai layar) yang menangkap energi angin menjadi gaya dorong (<em>thrust</em>)."
+    };
+
+    let exploredParts = new Set(['hull']);
+    let completedScenarios = 0;
+
+    function updateProgress() {
+        const totalSteps = Math.min(5, Math.ceil((exploredParts.size / 2) + completedScenarios));
+        document.getElementById('progress-text').innerText = `${totalSteps}/5 Tahap`;
+        document.getElementById('progress-fill').style.width = `${(totalSteps / 5) * 100}%`;
+    }
+
+    function selectPart(partKey, btnElement) {
+        document.querySelectorAll('.part-btn').forEach(b => b.classList.remove('selected'));
+        btnElement.classList.add('selected');
+        document.getElementById('part-detail').innerHTML = partDescriptions[partKey];
+
+        // Highlight komponen 3D
+        Object.keys(materials).forEach(k => {
+            if (materials[k].emissive) materials[k].emissive.setHex(0x000000);
+        });
+        if (materials[partKey] && materials[partKey].emissive) {
+            materials[partKey].emissive.setHex(0x553300);
+        }
+
+        // Fokus kamera ke bagian tertentu
+        const camTargets = {
+            hull: [7, 4, 8], bow: [5, 3, 9], keel: [6, -2, 6],
+            rudder: [5, 1, -7], deck: [4, 7, 5], mast: [8, 6, 6]
+        };
+        const pos = camTargets[partKey];
+        camera.position.set(pos[0], pos[1], pos[2]);
+
+        exploredParts.add(partKey);
+        updateProgress();
+    }
+
+    let isXray = false;
+    function toggleXray() {
+        isXray = !isXray;
+        materials.hull.transparent = isXray;
+        materials.hull.opacity = isXray ? 0.25 : 1.0;
+        water.material.opacity = isXray ? 0.25 : 0.78;
+        document.getElementById('btn-xray').classList.toggle('active', isXray);
+    }
+
+    // Mode VR vs Mode AR Kamera
+    async function setMode(mode) {
+        const video = document.getElementById('ar-video');
+        document.getElementById('btn-vr').classList.toggle('active', mode === 'VR');
+        document.getElementById('btn-ar').classList.toggle('active', mode === 'AR');
+
+        if (mode === 'AR') {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                video.srcObject = stream;
+                video.style.display = 'block';
+                scene.background = null;
+                scene.fog = null;
+                water.visible = false;
+            } catch (err) {
+                alert("Kamera AR tidak terdeteksi/diizinkan browser. Menampilkan simulasi AR transparan.");
+                scene.background = new THREE.Color(0x2c3e50);
+                water.visible = false;
+            }
+        } else {
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+            }
+            video.style.display = 'none';
+            scene.background = new THREE.Color(0x0b192c);
+            scene.fog = new THREE.FogExp2(0x0b192c, 0.035);
+            water.visible = true;
+        }
+    }
+
+    // Simulasi Gelombang & Kemudi
+    let waveAmp = 1.2;
+    let rudderAngle = 0;
+    function updateSim() {
+        waveAmp = parseFloat(document.getElementById('wave-slider').value);
+        rudderAngle = parseFloat(document.getElementById('rudder-slider').value);
+
+        const waveLabel = waveAmp < 0.8 ? "Tenang" : (waveAmp < 2.0 ? "Sedang" : "Ekstrem");
+        document.getElementById('wave-val').innerText = `${waveLabel} (${waveAmp} m)`;
+        document.getElementById('rudder-val').innerText = `${rudderAngle}°`;
+
+        parts.rudder.rotation.y = THREE.MathUtils.degToRad(rudderAngle);
+    }
+
+    // --- GEN-AI SCENARIO GENERATOR BANK ---
+    const aiScenarios = [
+        {
+            title: "Skenario #1: Pelayaran Selat Makassar (Gelombang Samping)",
+            desc: "Kapal Pinisi bermuatan logistik melintasi arus silang dengan tinggi gelombang 2.5 meter. Terjadi gejala rolling (oleng) berlebih. Bagian struktur kapal manakah yang berperan utama menahan gaya oleng dan menjaga stabilitas lateral?",
+            options: [
+                "A. Lunas (Keel) dan bentuk Lambung bawah air",
+                "B. Ujung Tiang Layar Utama (Main Mast)",
+                "C. Pagar Geladak (Railing Deck)"
+            ],
+            correct: 0,
+            explain: "Tepat! Lunas (Keel) merendahkan titik berat (Center of Gravity) dan menahan pergeseran lateral akibat gelombang samping."
+        },
+        {
+            title: "Skenario #2: Manuver Masuk Pelabuhan Paotere (Arus Sempit)",
+            desc: "Nakhoda harus membelokkan haluan kapal sebesar 30° ke kanan untuk menghindari karang dangkal. Komponen apa yang harus digerakkan untuk membelokkan aliran fluida di buritan agar tercipta momen putar (yaw)?",
+            options: [
+                "A. Menurunkan jangkar di haluan",
+                "B. Mengubah sudut daun Kemudi (Rudder)",
+                "C. Membuka penutup palka Geladak"
+            ],
+            correct: 1,
+            explain: "Benar! Mengubah sudut Kemudi (Rudder) membelokkan aliran air di buritan dan menghasilkan gaya angkat hidrodinamis untuk memutar haluan."
+        },
+        {
+            title: "Skenario #3: Optimasi Hambatan Gelombang (Wave Resistance)",
+            desc: "Saat kapal melaju kencang melawan arus, konsumsi energi meningkat tajam akibat tumbukan air di bagian depan kapal. Desain struktur manakah yang dirancang khusus untuk memecah aliran fluida secara aerodinamis/hidrodinamis?",
+            options: [
+                "A. Kabin buritan kapal",
+                "B. Lantai Geladak (Deck)",
+                "C. Haluan meruncing (Bow)"
+            ],
+            correct: 2,
+            explain: "Akurat! Bentuk Haluan (Bow) yang meruncing meminimalkan hambatan tekan fluida saat kapal membelah gelombang."
+        },
+        {
+            title: "Skenario #4: Kelebihan Muatan di Atas Geladak (Overloading)",
+            desc: "Muatan kargo ditumpuk terlalu tinggi di atas Geladak (Deck) sehingga titik berat (G) naik mendekati titik metasentrum (M). Apa risiko hidrodinamis utama yang terjadi pada kondisi ini?",
+            options: [
+                "A. Kapal kehilangan stabilitas positif dan berisiko terbalik (capsizing)",
+                "B. Kecepatan kapal meningkat drastis",
+                "C. Daya apung lambung hilang sepenuhnya"
+            ],
+            correct: 0,
+            explain: "Tepat sekali! Kenaikan titik berat (G) memperkecil tinggi metasentrik (GM), sehingga momen penegak kapal melemah dan rawan terbalik."
+        }
+    ];
+
+    let currentScIndex = 0;
+
+    function generateAIScenario() {
+        currentScIndex = (currentScIndex + 1) % aiScenarios.length;
+        const sc = aiScenarios[currentScIndex];
+        document.getElementById('sc-title').innerText = sc.title + " [Generated by AI]";
+        document.getElementById('sc-desc').innerText = sc.desc;
+        
+        const optContainer = document.getElementById('sc-options');
+        optContainer.innerHTML = "";
+        sc.options.forEach((optText, idx) => {
+            const btn = document.createElement('button');
+            btn.className = 'quiz-opt';
+            btn.innerText = optText;
+            btn.onclick = () => checkAnswer(idx);
+            optContainer.appendChild(btn);
+        });
+
+        const fb = document.getElementById('ai-feedback');
+        fb.style.display = 'none';
+    }
+
+    function checkAnswer(selectedIdx) {
+        const sc = aiScenarios[currentScIndex];
+        const fb = document.getElementById('ai-feedback');
+        fb.style.display = 'block';
+        if (selectedIdx === sc.correct) {
+            fb.className = 'feedback correct';
+            fb.innerText = "✅ Analisis AI: " + sc.explain;
+            completedScenarios++;
+            updateProgress();
+        } else {
+            fb.className = 'feedback wrong';
+            fb.innerText = "❌ Analisis AI: Kurang tepat. Coba klik tombol bagian kapal di panel atas untuk meninjau kembali fungsi strukturnya.";
+        }
+    }
+
+    // --- LOOP ANIMASI ---
+    let clock = new THREE.Clock();
+    function animate() {
+        requestAnimationFrame(animate);
+        const t = clock.getElapsedTime();
+
+        // Gerakan ombak & oleng kapal (Rolling & Pitching)
+        shipGroup.position.y = Math.sin(t * 2) * 0.08 * waveAmp;
+        shipGroup.rotation.z = Math.sin(t * 1.5) * 0.06 * waveAmp;
+        shipGroup.rotation.x = Math.cos(t * 1.8) * 0.04 * waveAmp;
+        shipGroup.rotation.y += THREE.MathUtils.degToRad(rudderAngle) * 0.015;
+
+        controls.update();
+        renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+</script>
+</body>
+</html>
